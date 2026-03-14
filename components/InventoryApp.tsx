@@ -3,42 +3,25 @@
 import React, { useState, useEffect } from 'react'
 import { Package, ShoppingCart, TrendingUp, AlertTriangle, Plus, Search, Edit2, Trash2, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
-
-// --- Interfaces ---
-interface Product {
-  id: string
-  name: string
-  description: string
-  sku: string
-  category_id: string
-  price: number
-  cost: number
-  stock: number
-  min_stock: number
-  created_at: string
-  categories?: {
-    name: string
-  }
-}
-
-interface Category {
-  id: string
-  name: string
-  description: string
-}
+import { isMedicineOrFoodCategory } from '@/lib/utils'
+import type { Product, Category } from '@/lib/types'
+import { useToast } from '@/components/ui/Toast'
+import { useConfirmDialog } from '@/components/ui/ConfirmDialog'
 
 interface CartItem extends Product {
   quantity: number
 }
 
 const InventoryApp = () => {
+  const toast = useToast()
+  const { dialog: confirmDialog, confirm } = useConfirmDialog()
   const [activeTab, setActiveTab] = useState('dashboard')
   const [products, setProducts] = useState<Product[]>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [searchTerm, setSearchTerm] = useState('')
   const [showModal, setShowModal] = useState(false)
   const [modalType, setModalType] = useState('')
-  const [currentItem, setCurrentItem] = useState<any>(null)
+  const [currentItem, setCurrentItem] = useState<Product | Category | null>(null)
   const [cart, setCart] = useState<CartItem[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -53,12 +36,21 @@ const InventoryApp = () => {
   }
 
   const loadProducts = async () => {
-    console.log("🔄 Intentando cargar productos..."); // 1. Veremos si la función arranca
-    
     const { data, error } = await supabase
       .from('products')
       .select(`
-        *,
+        id,
+        name,
+        description,
+        sku,
+        category_id,
+        price,
+        cost,
+        stock,
+        min_stock,
+        expiration_date,
+        active,
+        created_at,
         categories (
           name
         )
@@ -66,13 +58,9 @@ const InventoryApp = () => {
       .order('name', { ascending: true });
 
     if (error) {
-      // 2. Si Supabase se queja, esto nos dirá por qué (rojo en consola)
-      console.error("🔴 ERROR DE SUPABASE:", error);
-      alert("Error cargando: " + error.message);
+      toast.error('Error cargando productos')
     } else {
-      // 3. Si no hay error, veremos cuántos datos llegaron
-      console.log("✅ Datos recibidos:", data); 
-      setProducts(data || []);
+      setProducts(data || [])
     }
   }
 
@@ -96,24 +84,55 @@ const InventoryApp = () => {
     p.sku.toLowerCase().includes(searchTerm.toLowerCase())
   )
 
-  const handleSaveProduct = async (formData: any) => {
-    const { error } = currentItem 
-      ? await supabase.from('products').update(formData).eq('id', currentItem.id)
-      : await supabase.from('products').insert([formData])
-    
-    if (error) alert('Error: ' + error.message)
-    else {
-      loadProducts()
-      closeModal()
+  const handleSaveProduct = async (formData: Partial<Product>) => {
+    try {
+      // Validar que la categoría esté seleccionada
+      if (!formData.category_id || formData.category_id === '') {
+        toast.warning('Debe seleccionar una categoría')
+        return
+      }
+
+      const selectedCat = categories.find(c => c.id === formData.category_id)
+      const isMedicineOrFood = isMedicineOrFoodCategory(selectedCat?.name)
+
+      if (isMedicineOrFood && (!formData.expiration_date || formData.expiration_date === '')) {
+        toast.warning('La fecha de vencimiento es obligatoria para medicina y alimento')
+        return
+      }
+
+      const dataToSave = {
+        name: formData.name,
+        sku: formData.sku,
+        price: Number(formData.price),
+        cost: Number(formData.cost) || 0,
+        stock: Number(formData.stock),
+        min_stock: Number(formData.min_stock) || 5,
+        category_id: formData.category_id,
+        expiration_date: formData.expiration_date || null,
+        active: true
+      }
+
+      const { error } = currentItem
+        ? await supabase.from('products').update(dataToSave).eq('id', currentItem.id)
+        : await supabase.from('products').insert([dataToSave])
+
+      if (error) {
+        toast.error('Error al guardar: ' + error.message)
+      } else {
+        await loadProducts()
+        closeModal()
+      }
+    } catch (err: any) {
+      toast.error('Error al guardar: ' + err.message)
     }
   }
 
-  const handleSaveCategory = async (formData: any) => {
-    const { error } = currentItem 
+  const handleSaveCategory = async (formData: Partial<Category>) => {
+    const { error } = currentItem
       ? await supabase.from('categories').update(formData).eq('id', currentItem.id)
       : await supabase.from('categories').insert([formData])
-    
-    if (error) alert('Error: ' + error.message)
+
+    if (error) toast.error('Error: ' + error.message)
     else {
       loadCategories()
       closeModal()
@@ -123,14 +142,14 @@ const InventoryApp = () => {
   // --- Carrito y Ventas ---
   const addToCart = (product: Product) => {
 
-    if(product.stock <= 0){
-      alert('Este producto está totalmente agotado');
-      return;
+    if (product.stock <= 0) {
+      toast.warning('Este producto está totalmente agotado')
+      return
     }
 
     const existing = cart.find(item => item.id === product.id)
     if (existing) {
-      if (existing.quantity >= product.stock) return alert('No hay más stock disponible')
+      if (existing.quantity >= product.stock) { toast.warning('No hay más stock disponible'); return }
       setCart(cart.map(item => item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item))
     } else {
       setCart([...cart, { ...product, quantity: 1 }])
@@ -144,39 +163,59 @@ const InventoryApp = () => {
     try {
       const total = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0)
       
+      // 1. Crear la venta
       const { data: sale, error: saleError } = await supabase
-        .from('sales').insert([{ total }]).select().single()
-       
+        .from('sales').insert([{ total, status: 'completed' }]).select().single()
+
       if (saleError) throw saleError
 
-      const saleItems = cart.map(item => ({   
-         sale_id: sale.id,
-         product_id: item.id,
-         product_name: item.name,
-         quantity: Number(item.quantity),
-        price: Number(item.price), // Usamos price porque así está en tu SQL: price DECIMAL(12,2)
-      subtotal: Number(item.price * item.quantity)
-}));
+      // 2. Crear items de la venta
+      const saleItems = cart.map(item => ({
+        sale_id: sale.id,
+        product_id: item.id,
+        product_name: item.name,
+        product_sku: item.sku,
+        quantity: Number(item.quantity),
+        unit_price: Number(item.price),
+        subtotal: Number(item.price * item.quantity),
+        category: Array.isArray(item.categories) ? item.categories[0]?.name : item.categories?.name || 'general'
+      }))
 
-console.log("Enviando a Supabase:", saleItems); // Esto te permitirá ver en la consola si los datos están bien
-
-const { error: itemsError } = await supabase
-  .from('sale_items')
-  .insert(saleItems);
+      const { error: itemsError } = await supabase.from('sale_items').insert(saleItems)
       if (itemsError) throw itemsError
-      // Actualizar stock de productos
+
+      // 3. Actualizar stock de cada producto
+      for (const cartItem of cart) {
+        const product = products.find(p => p.id === cartItem.id)
+        const newStock = (product?.stock || 0) - cartItem.quantity
+
+        if (newStock <= 0) {
+          const { error: updateError } = await supabase
+            .from('products')
+            .update({ stock: 0, active: false })
+            .eq('id', cartItem.id)
+          if (updateError) throw updateError
+        } else {
+          const { error: updateError } = await supabase
+            .from('products')
+            .update({ stock: newStock })
+            .eq('id', cartItem.id)
+          if (updateError) throw updateError
+        }
+      }
+
       setCart([])
       await loadProducts()
-      alert('Venta realizada con éxito. El stock se actualizó automáticamente.')
+      toast.success(`Venta realizada exitosamente por $${total.toLocaleString()}`)
       setActiveTab('dashboard')
     } catch (error: any) {
-      alert('Error en la venta: ' + error.message)
-    } finally{
+      toast.error('Error en la venta: ' + error.message)
+    } finally {
       setLoading(false);
     }
   }
 
-  const openModal = (type: string, item: any = null) => {
+  const openModal = (type: string, item: Product | Category | null = null) => {
     setModalType(type); setCurrentItem(item); setShowModal(true)
   }
   const closeModal = () => { setShowModal(false); setCurrentItem(null) }
@@ -185,6 +224,7 @@ const { error: itemsError } = await supabase
 
   return (
     <div className="min-h-screen bg-gray-50 pb-10">
+      {confirmDialog}
       <header className="bg-white border-b p-4">
         <div className="max-w-7xl mx-auto flex justify-between items-center">
           <h1 className="text-2xl font-bold text-blue-700">Inventario Pegatos</h1>
@@ -257,15 +297,38 @@ const { error: itemsError } = await supabase
                 {filteredProducts.map(p => {
                   const itemCarrito = cart.find(item => item.id === p.id);
                   const cantidadEnCarrito = itemCarrito ? itemCarrito.quantity : 0;
-                  // Se calcula el stock disponible restando la cantidad en el carrito
                   const stockDisponible = p.stock - cantidadEnCarrito;
+                  
+                  // Calcular días para vencer
+                  let daysToExpire = null;
+                  let expirationStatus = null;
+                  if (p.expiration_date) {
+                    const expDate = new Date(p.expiration_date);
+                    const today = new Date();
+                    today.setHours(0, 0, 0, 0);
+                    const diffTime = expDate.getTime() - today.getTime();
+                    daysToExpire = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+                    
+                    if (daysToExpire < 0) expirationStatus = '🔴 VENCIDO';
+                    else if (daysToExpire === 0) expirationStatus = '🔴 HOY';
+                    else if (daysToExpire <= 15) expirationStatus = '🟠 PRONTO';
+                    else if (daysToExpire <= 30) expirationStatus = '🟡 PRÓXIMO';
+                    else expirationStatus = '✅ OK';
+                  }
+                  
                   return (
                   <tr key={p.id} className="hover:bg-gray-50">
                     <td className="p-4">
                       <div className="font-bold">{p.name}</div>
-                      {/*mostramos la categoría con un estilo sutil */}
-                      <div className="text-xs font-medium text-blue-600 uppercase tracking-wider">{p.categories?.name || 'Sin categoría'}</div>
+                      <div className="text-xs font-medium text-blue-600 uppercase tracking-wider">
+                        {Array.isArray(p.categories) ? p.categories[0]?.name : p.categories?.name || 'Sin categoría'}
+                      </div>
                       <div className="text-xs text-gray-400">{p.sku}</div>
+                      {p.expiration_date && (
+                        <div className="text-xs font-semibold mt-1">
+                          {expirationStatus} {new Date(p.expiration_date).toLocaleDateString('es-CO')}
+                        </div>
+                      )}
                     </td>
                     <td className="p-4 text-center">
                       <span className={`px-2 py-1 rounded-full text-xs font-bold ${stockDisponible <= p.min_stock ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
@@ -274,8 +337,8 @@ const { error: itemsError } = await supabase
                     </td>
                     <td className="p-4 text-right">${p.price.toLocaleString()}</td>
                     <td className="p-4 text-center flex justify-center gap-3">
-                      <button onClick={() => openModal('product', p)} className="text-blue-500"><Edit2 size={18}/></button>
-                      <button onClick={async () => { if(confirm('¿Eliminar?')) await supabase.from('products').delete().eq('id', p.id); loadProducts(); }} className="text-red-400"><Trash2 size={18}/></button>
+                      <button onClick={() => openModal('product', p)} className="text-blue-500 hover:text-blue-700"><Edit2 size={18}/></button>
+                      <button onClick={() => confirm({ title: 'Eliminar producto', message: `¿Eliminar "${p.name}"?`, confirmLabel: 'Eliminar', danger: true }, async () => { const { error } = await supabase.from('products').update({ active: false }).eq('id', p.id); if (error) toast.error('Error: ' + error.message); else await loadProducts(); })} className="text-red-400 hover:text-red-600"><Trash2 size={18}/></button>
                     </td>
                   </tr>
                 )})}
@@ -356,9 +419,23 @@ const { error: itemsError } = await supabase
 
 // --- Componentes Auxiliares ---
 
-const StatCard = ({ title, value, icon, color }: any) => (
+const colorClasses: Record<string, string> = {
+  blue: 'bg-blue-100 text-blue-600',
+  green: 'bg-green-100 text-green-600',
+  red: 'bg-red-100 text-red-600',
+  purple: 'bg-purple-100 text-purple-600'
+}
+
+interface StatCardProps {
+  title: string
+  value: string | number
+  icon: React.ReactNode
+  color: string
+}
+
+const StatCard = ({ title, value, icon, color }: StatCardProps) => (
   <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex items-center gap-4">
-    <div className={`p-3 rounded-lg bg-${color}-100 text-${color}-600`}>{icon}</div>
+    <div className={`p-3 rounded-lg ${colorClasses[color]}`}>{icon}</div>
     <div>
       <p className="text-sm text-gray-500 font-medium">{title}</p>
       <p className="text-2xl font-bold text-gray-800">{value}</p>
@@ -366,37 +443,192 @@ const StatCard = ({ title, value, icon, color }: any) => (
   </div>
 )
 
-const Modal = ({ type, item, categories, onClose, onSave }: any) => {
-  const [formData, setFormData] = useState(item || { name: '', sku: '', price: '', stock: '', min_stock: 5, category_id: '' })
+interface ModalProps {
+  type: string
+  item: Product | Category | null
+  categories: Category[]
+  onClose: () => void
+  onSave: (data: Partial<Product> | Partial<Category>) => void
+}
+
+const Modal = ({ type, item, categories, onClose, onSave }: ModalProps) => {
+  const toast = useToast()
+  const [formData, setFormData] = useState({
+    name: item?.name || '',
+    sku: item?.sku || '',
+    price: item?.price || '',
+    cost: item?.cost || '',
+    stock: item?.stock || '',
+    min_stock: item?.min_stock || 5,
+    category_id: item?.category_id || '',
+    expiration_date: item?.expiration_date || '',
+    description: item?.description || ''
+  })
+
+  const selectedCategory = categories.find((c) => c.id === formData.category_id)
+  const isMedicineOrFood = isMedicineOrFoodCategory(selectedCategory?.name)
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+
+    // Validar categoría obligatoria
+    if (type === 'product' && (!formData.category_id || formData.category_id === '')) {
+      toast.warning('Debe seleccionar una categoría')
+      return
+    }
+
+    if (type === 'product' && isMedicineOrFood && (!formData.expiration_date || formData.expiration_date === '')) {
+      toast.warning('La fecha de vencimiento es obligatoria para medicina y alimento')
+      return
+    }
+
+    onSave(formData)
+  }
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-xl p-6 w-full max-w-lg shadow-2xl">
-        <h2 className="text-xl font-bold mb-6 text-gray-800">{item ? 'Editar' : 'Crear'} {type === 'category' ? 'Categoría' : 'Producto'}</h2>
-        <form onSubmit={(e) => { e.preventDefault(); onSave(formData); }} className="space-y-4">
-          <input 
-            className="w-full border p-3 rounded-lg" placeholder="Nombre" required
-            value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})}
-          />
+      <div className="bg-white rounded-xl p-6 w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto">
+        <h2 className="text-xl font-bold mb-6 text-gray-800">
+          {item ? '✏️ Editar' : '➕ Crear'} {type === 'category' ? 'Categoría' : 'Producto'}
+        </h2>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Nombre */}
+          <div>
+            <label className="block text-sm font-semibold text-gray-700 mb-2">Nombre *</label>
+            <input 
+              className="w-full border border-gray-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" 
+              placeholder="Ej. Amoxicilina 500mg" 
+              required
+              value={formData.name} 
+              onChange={e => setFormData({...formData, name: e.target.value})}
+            />
+          </div>
+
           {type === 'product' && (
             <>
-              <input className="w-full border p-3 rounded-lg" placeholder="SKU" required value={formData.sku} onChange={e => setFormData({...formData, sku: e.target.value})} />
-              <div className="grid grid-cols-2 gap-3">
-                <input className="border p-3 rounded-lg" type="number" placeholder="Precio" required value={formData.price} onChange={e => setFormData({...formData, price: Number(e.target.value)})} />
-                <input className="border p-3 rounded-lg" type="number" placeholder="Stock" required value={formData.stock} onChange={e => setFormData({...formData, stock: Number(e.target.value)})} />
+              {/* SKU */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">SKU *</label>
+                <input 
+                  className="w-full border border-gray-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" 
+                  placeholder="Ej. MED-001" 
+                  required 
+                  value={formData.sku} 
+                  onChange={e => setFormData({...formData, sku: e.target.value})} 
+                />
               </div>
-              <select className="w-full border p-3 rounded-lg" value={formData.category_id} onChange={e => setFormData({...formData, category_id: e.target.value})}>
-                <option value="">Seleccionar Categoría</option>
-                {categories.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+
+              {/* Categoría - OBLIGATORIA */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  Categoría * <span className="text-red-600">(Obligatoria)</span>
+                </label>
+                <select 
+                  className="w-full border border-gray-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                  value={formData.category_id} 
+                  onChange={e => setFormData({...formData, category_id: e.target.value})}
+                  required
+                >
+                  <option value="">-- Seleccionar categoría --</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Fecha de Vencimiento - CONDICIONAL */}
+              {isMedicineOrFood && (
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                    📅 Fecha de Vencimiento * <span className="text-red-600">(Obligatoria para {selectedCategory?.name})</span>
+                  </label>
+                  <input 
+                    type="date"
+                    className="w-full border border-gray-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-yellow-50"
+                    value={formData.expiration_date}
+                    onChange={e => setFormData({...formData, expiration_date: e.target.value})}
+                    required={isMedicineOrFood}
+                  />
+                  <p className="text-xs text-gray-500 mt-1">⚠️ Este campo es obligatorio para medicina y alimento</p>
+                </div>
+              )}
+
+              {/* Precios y Stock */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">Costo *</label>
+                  <input 
+                    className="w-full border border-gray-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" 
+                    type="number" 
+                    placeholder="2500" 
+                    required 
+                    value={formData.cost} 
+                    onChange={e => setFormData({...formData, cost: e.target.value})} 
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">Precio de Venta *</label>
+                  <input 
+                    className="w-full border border-gray-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" 
+                    type="number" 
+                    placeholder="8000" 
+                    required 
+                    value={formData.price} 
+                    onChange={e => setFormData({...formData, price: e.target.value})} 
+                  />
+                </div>
+              </div>
+
+              {/* Stock */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">Stock *</label>
+                  <input 
+                    className="w-full border border-gray-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" 
+                    type="number" 
+                    placeholder="50" 
+                    required 
+                    value={formData.stock} 
+                    onChange={e => setFormData({...formData, stock: e.target.value})} 
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">Stock Mínimo</label>
+                  <input 
+                    className="w-full border border-gray-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" 
+                    type="number" 
+                    placeholder="5" 
+                    value={formData.min_stock} 
+                    onChange={e => setFormData({...formData, min_stock: e.target.value})} 
+                  />
+                </div>
+              </div>
             </>
           )}
+
           {type === 'category' && (
-             <textarea className="w-full border p-3 rounded-lg" placeholder="Descripción" value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} />
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">Descripción</label>
+              <textarea 
+                className="w-full border border-gray-300 p-3 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" 
+                placeholder="Descripción de la categoría..." 
+                value={formData.description} 
+                onChange={e => setFormData({...formData, description: e.target.value})} 
+                rows={3}
+              />
+            </div>
           )}
-          <div className="flex gap-3 pt-4">
-            <button type="button" onClick={onClose} className="flex-1 py-3 text-gray-500 font-bold">Cancelar</button>
-            <button type="submit" className="flex-1 py-3 bg-blue-600 text-white rounded-lg font-bold">Guardar</button>
+
+          {/* Botones */}
+          <div className="flex gap-3 pt-4 border-t">
+            <button type="button" onClick={onClose} className="flex-1 py-3 text-gray-600 font-bold hover:bg-gray-100 rounded-lg transition">
+              ❌ Cancelar
+            </button>
+            <button type="submit" className="flex-1 py-3 bg-blue-600 text-white rounded-lg font-bold hover:bg-blue-700 transition">
+              ✅ Guardar
+            </button>
           </div>
         </form>
       </div>

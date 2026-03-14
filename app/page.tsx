@@ -1,18 +1,30 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import type { Product, Category } from '@/lib/types'
+import { useToast } from '@/components/ui/Toast'
+import { useConfirmDialog } from '@/components/ui/ConfirmDialog'
 import Sidebar from '@/components/Sidebar'
 import InventoryStats from '@/components/InventoryStats'
 import InventoryTable from '@/components/InventoryTable'
-import ProductModal from '@/components/ProductModal'  
+import ProductModal from '@/components/ProductModal'
+import Categories from '@/components/Categories'
+import SalesHistory from '@/components/SalesHistory'
+import SalesPage from '@/components/SalesPage'
+import ExpiringProducts from '@/components/ExpiringProducts'
 
 export default function Home() {
-  const [products, setProducts] = useState<any[]>([])
+  const toast = useToast()
+  const { dialog: confirmDialog, confirm } = useConfirmDialog()
+  const [products, setProducts] = useState<Product[]>([])
   const [loading, setLoading] = useState(true)
-  
-  // 1. NUEVOS ESTADOS PARA EL MODAL
+  const [activeTab, setActiveTab] = useState('dashboard')
+  const [searchTerm, setSearchTerm] = useState('')
+  const [selectedCategory, setSelectedCategory] = useState<string>('')
+  const [categories, setCategories] = useState<Category[]>([])
   const [isModalOpen, setIsModalOpen] = useState(false)
-  const [editingProduct, setEditingProduct] = useState<any>(null)
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+  const [processingId, setProcessingId] = useState<string | null>(null)
 
   // 2. EXTRAEMOS LA FUNCIÓN PARA PODER REUTILIZARLA
   const fetchProducts = async () => {
@@ -27,83 +39,181 @@ export default function Home() {
       
       if (error) throw error
       if (data) setProducts(data)
-    } catch (err) {
-      console.error('Error:', err)
+    } catch {
+      // Error de red — la UI mantiene el estado anterior
     } finally {
       setLoading(false)
     }
   }
 
+  // Función para eliminar productos (soft delete - marcar como inactivo)
+  const handleDeleteProduct = (productId: string) => {
+    confirm(
+      {
+        title: 'Eliminar producto',
+        message: '¿Estás seguro de que deseas eliminar este producto? Esta acción no se puede deshacer.',
+        confirmLabel: 'Eliminar',
+        danger: true,
+      },
+      async () => {
+        setProcessingId(productId)
+        try {
+          const { error } = await supabase
+            .from('products')
+            .update({ active: false })
+            .eq('id', productId)
+
+          if (error) throw error
+
+          toast.success('Producto eliminado correctamente')
+          await fetchProducts()
+        } catch (err: any) {
+          toast.error('Error al eliminar el producto: ' + (err?.message || 'Intenta nuevamente'))
+        } finally {
+          setProcessingId(null)
+        }
+      }
+    )
+  }
+
+  const fetchCategories = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('categories')
+        .select('*')
+        .order('name', { ascending: true })
+      
+      if (error) throw error
+      if (data) setCategories(data)
+    } catch {
+      // Error de red silencioso
+    }
+  }
+
   useEffect(() => {
     fetchProducts()
+    fetchCategories()
   }, [])
 
   return (
     <div className="flex min-h-screen">
-      <Sidebar />
+      {confirmDialog}
+      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
 
-      <main className="flex-1 ml-64 flex flex-col min-h-screen">
-        {/* Header */}
-        <header className="h-20 bg-white border-b border-slate-200 flex items-center justify-between px-8 sticky top-0 z-40">
-          <div className="relative w-full max-w-xl group">
-            <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">search</span>
-            <input className="w-full bg-background-light border-none focus:ring-2 focus:ring-primary/20 rounded-xl pl-10 pr-4 py-2.5 text-sm" placeholder="Search products, batches..." type="text"/>
+      <main className="flex-1 ml-64 flex flex-col min-h-screen bg-gradient-to-br from-slate-50 to-slate-100">
+        {/* Header Premium */}
+        <header className="h-20 bg-white border-b border-slate-200 flex items-center justify-between px-6 sticky top-0 z-40 shadow-sm">
+          <div className="flex items-center gap-4 flex-1">
+            <h1 className="text-lg font-bold text-slate-800">Inventario Pegatos</h1>
           </div>
           
-          <div className="flex items-center gap-6">
-            <button className="relative p-2 text-slate-500 hover:text-primary">
+          <div className="flex items-center gap-4">
+            <button className="relative p-2 text-slate-500 hover:text-primary hover:bg-slate-100 rounded-lg transition">
               <span className="material-symbols-outlined">notifications</span>
-              <span className="absolute top-2 right-2 size-2 bg-red-500 rounded-full border-2 border-white"></span>
+              <span className="absolute top-1 right-1 size-2 bg-red-500 rounded-full border-2 border-white"></span>
             </button>
-            <div className="h-8 w-px bg-slate-200"></div>
-            <div className="flex items-center gap-3">
+            <div className="h-6 w-px bg-slate-200"></div>
+            <div className="flex items-center gap-2">
               <div className="text-right hidden sm:block">
-                <p className="text-sm font-bold leading-none">Dr. Indira Montoya</p>
-                <p className="text-[10px] text-slate-500 font-medium mt-1">Médica Veterinaria</p>
+                <p className="text-sm font-bold leading-none text-slate-800">Dr. Montoya</p>
+                <p className="text-[10px] text-slate-500 font-medium mt-0.5">Veterinaria</p>
               </div>
-              <div className="size-10 rounded-full bg-slate-200 border-2 border-primary/10 overflow-hidden bg-cover" style={{backgroundImage: "url('https://ui-avatars.com/api/?name=Indira+Montoya&background=000080&color=fff')"}}></div>
+              <div className="size-9 rounded-lg bg-gradient-to-br from-blue-400 to-primary border-2 border-slate-200 overflow-hidden flex items-center justify-center text-white font-bold text-xs">
+                DM
+              </div>
             </div>
           </div>
         </header>
 
-        <div className="p-8 flex-1">
-          {/* Título y Botón */}
-          <div className="flex items-end justify-between mb-8">
-            <div>
-              <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
-                <span>Administración</span>
-                <span className="material-symbols-outlined text-[14px]">chevron_right</span>
-                <span className="text-primary">Descripción del Inventario</span>
-              </div>
-              <h2 className="text-2xl font-extrabold text-slate-900">Administración de Inventario</h2>
-            </div>
-            
-            {/* 3. CONECTAMOS EL BOTÓN PARA ABRIR EL MODAL */}
-            <button 
-              onClick={() => {
-                setEditingProduct(null) // Nos aseguramos de que esté vacío para crear uno nuevo
-                setIsModalOpen(true)
-              }}
-              className="flex items-center gap-2 px-6 py-2.5 bg-primary text-black rounded-xl text-sm font-bold shadow-lg hover:scale-[1.02] transition-all"
-            >
-              <span className="material-symbols-outlined text-[20px]">add_box</span>
-              Añadir Producto
-            </button>
-          </div>
+        <div className="p-6 flex-1 overflow-auto max-w-7xl">
+          {/* Vista de Dashboard */}
+          {activeTab === 'dashboard' && (
+            <>
+              <h2 className="text-2xl font-extrabold text-slate-900 mb-6">Dashboard</h2>
+              <InventoryStats />
+              <ExpiringProducts />
+            </>
+          )}
 
-          <InventoryStats />
-          
-          {loading ? (
-             <div className="mt-8 text-center text-slate-500">Cargando datos...</div>
-          ) : (
-             /* 4. LE PASAMOS LA FUNCIÓN ONEDIT A LA TABLA */
-             <InventoryTable 
-               products={products} 
-               onEdit={(product) => {
-                 setEditingProduct(product) // Le pasamos los datos del producto a editar
-                 setIsModalOpen(true)
-               }} 
-             />
+          {/* Vista de Productos */}
+          {activeTab === 'productos' && (
+            <>
+              {/* Título y Botón */}
+              <div className="flex items-end justify-between mb-6">
+                <div>
+                  <h2 className="text-2xl font-extrabold text-slate-900">Gestión de Productos</h2>
+                  <p className="text-slate-500 text-sm mt-1">Busca, filtra y administra tu inventario</p>
+                </div>
+                
+                {/* Botón para abrir modal */}
+                <button 
+                  onClick={() => {
+                    setEditingProduct(null)
+                    setIsModalOpen(true)
+                  }}
+                  className="flex items-center gap-2 px-5 py-2 bg-primary text-black rounded-lg text-sm font-bold shadow-lg hover:shadow-xl hover:scale-[1.02] transition-all"
+                >
+                  <span className="material-symbols-outlined text-[18px]">add</span>
+                  Añadir Producto
+                </button>
+              </div>
+
+              {/* Búsqueda y Filtro por Categoría */}
+              <div className="grid grid-cols-2 gap-3 mb-6">
+                <div className="relative">
+                  <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">search</span>
+                  <input 
+                    type="text"
+                    placeholder="Buscar producto o SKU..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full bg-white border border-slate-200 focus:ring-2 focus:ring-primary/20 focus:border-primary rounded-lg pl-10 pr-4 py-2.5 text-sm transition-all" 
+                  />
+                </div>
+                <select
+                  value={selectedCategory}
+                  onChange={(e) => setSelectedCategory(e.target.value)}
+                  className="bg-white border border-slate-200 focus:ring-2 focus:ring-primary/20 focus:border-primary rounded-lg px-4 py-2.5 text-sm transition-all"
+                >
+                  <option value="">Todas las categorías</option>
+                  {categories.map(cat => (
+                    <option key={cat.id} value={cat.id}>{cat.name}</option>
+                  ))}
+                </select>
+              </div>
+              
+              {loading ? (
+                 <div className="mt-8 text-center text-slate-500">Cargando datos...</div>
+              ) : (
+                 /* Tabla de productos */
+                 <InventoryTable
+                   products={products}
+                   searchTerm={searchTerm}
+                   selectedCategory={selectedCategory}
+                   processingId={processingId}
+                   onEdit={(product) => {
+                     setEditingProduct(product)
+                     setIsModalOpen(true)
+                   }}
+                   onDelete={handleDeleteProduct}
+                 />
+              )}
+            </>
+          )}
+
+          {/* Vista de Categorías */}
+          {activeTab === 'categorias' && (
+            <Categories />
+          )}
+
+          {/* Vista de Venta */}
+          {activeTab === 'vender' && (
+            <SalesPage />
+          )}
+
+          {/* Vista de Historial de Ventas */}
+          {activeTab === 'ventas' && (
+            <SalesHistory />
           )}
         </div>
       </main>

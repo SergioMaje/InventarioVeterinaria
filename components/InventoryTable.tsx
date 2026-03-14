@@ -1,157 +1,198 @@
-// components/InventoryTable.tsx
-import { Edit2, Trash2 } from 'lucide-react'
-
-const categoryIcons: Record<string, string> = {
-  medicines: '💊',
-  food: '🍖',
-  accessories: '✂️',
-  vaccines: '💉',
-  general: '📦',
-}
+import { Edit2, Trash2, AlertCircle, Loader2 } from 'lucide-react'
+import { formatCOP, getDaysToExpiration, getExpirationStatus, formatDate, getCategoryIcon } from '@/lib/utils'
+import type { Product } from '@/lib/types'
 
 function getStatusStyle(stock: number, minStock: number) {
-  if (stock <= 0) return { label: 'Out of Stock', class: 'bg-red-100 text-red-600' }
-  if (stock <= minStock) return { label: 'Low Stock', class: 'bg-orange-100 text-orange-500' }
-  return { label: 'In Stock', class: 'bg-green-100 text-green-600' }
+  if (stock <= 0) return { label: 'Sin stock', class: 'bg-red-100 text-red-600' }
+  if (stock <= minStock) return { label: 'Stock bajo', class: 'bg-orange-100 text-orange-500' }
+  return { label: 'En stock', class: 'bg-green-100 text-green-600' }
 }
 
-// 1. MODIFICACIÓN: Añadimos onEdit a las props del componente
-export default function InventoryTable({ 
-  products, 
-  onEdit 
-}: { 
-  products: any[], 
-  onEdit: (product: any) => void 
+const EXPIRATION_COLOR: Record<string, string> = {
+  expired:         'text-red-600',
+  'expiring-today':'text-red-600',
+  'expiring-soon': 'text-orange-600',
+  'expiring-month':'text-yellow-600',
+  good:            'text-green-600',
+  none:            'text-slate-400',
+}
+
+export default function InventoryTable({
+  products,
+  onEdit,
+  onDelete,
+  searchTerm = '',
+  selectedCategory = '',
+  processingId = null,
+}: {
+  products: Product[],
+  onEdit: (product: Product) => void,
+  onDelete: (productId: string) => void,
+  searchTerm?: string,
+  selectedCategory?: string,
+  processingId?: string | null,
 }) {
-  const getCategoryIcon = (category: string) => {
-    const key = (category || '').toLowerCase()
-    return categoryIcons[key] || '📦'
-  }
+
+  const filteredProducts = products.filter(product => {
+    const matchesSearch = 
+      product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      product.sku.toLowerCase().includes(searchTerm.toLowerCase())
+    
+    const matchesCategory = !selectedCategory || 
+      product.category_id === selectedCategory ||
+      product.category === selectedCategory
+    
+    return matchesSearch && matchesCategory
+  })
 
   return (
-    <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
+    <div className="bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
       {/* Header */}
-      <div className="px-7 py-5 flex justify-between items-center border-b border-gray-50">
-        <div className="flex items-center gap-4">
-          <h3 className="text-base font-bold text-slate-800">Inventario</h3>
-          <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest border border-gray-200 px-2 py-0.5 rounded-md">
-            Todos los Artículos
+      <div className="px-5 py-4 flex justify-between items-center border-b border-slate-100 bg-gradient-to-r from-slate-50 to-slate-100">
+        <div className="flex items-center gap-3">
+          <h3 className="text-sm font-bold text-slate-800">Inventario</h3>
+          <span className="text-[9px] font-black text-slate-500 uppercase tracking-wider border border-slate-300 px-2 py-0.5 rounded bg-white">
+            {products.length} Items
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          <button className="px-4 py-1.5 bg-slate-800 text-white rounded-lg text-xs font-bold">Table</button>
-          <button className="px-4 py-1.5 text-gray-400 text-xs font-bold hover:bg-gray-100 rounded-lg transition">Grid</button>
-          <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition ml-1">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <line x1="3" y1="6" x2="21" y2="6"/><line x1="9" y1="12" x2="21" y2="12"/><line x1="15" y1="18" x2="21" y2="18"/>
-            </svg>
-          </button>
+        <div className="flex items-center gap-1">
+          <button className="px-3 py-1 bg-slate-800 text-white rounded text-xs font-bold hover:bg-slate-900 transition">Tabla</button>
+          <button className="px-3 py-1 text-slate-500 text-xs font-bold hover:bg-slate-100 rounded transition">Grid</button>
         </div>
       </div>
 
       {/* Table */}
       <table className="w-full text-left">
         <thead>
-          <tr className="bg-gray-50/60 text-gray-400 text-[10px] uppercase tracking-widest font-black">
-            <th className="px-7 py-4">Nombre del Producto</th>
-            <th className="px-6 py-4">Categoría</th>
-            <th className="px-6 py-4">Stock Disponible</th>
-            <th className="px-6 py-4">Precio Unitario</th>
-            <th className="px-6 py-4">Estado</th>
-            <th className="px-6 py-4">Acciones</th>
+          <tr className="bg-slate-50 text-slate-600 text-[10px] uppercase tracking-widest font-black border-b border-slate-100">
+            <th className="px-5 py-2.5 text-left">Producto</th>
+            <th className="px-5 py-2.5 text-center">Categ.</th>
+            <th className="px-5 py-2.5 text-right">Stock</th>
+            <th className="px-5 py-2.5 text-right">Precio</th>
+            <th className="px-5 py-2.5 text-center">Vencimiento</th>
+            <th className="px-5 py-2.5 text-center">Estado</th>
+            <th className="px-5 py-2.5 text-center">Acciones</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-gray-50">
-          {products.map((item) => {
+        <tbody className="divide-y divide-slate-100">
+          {filteredProducts.length === 0 ? (
+            <tr>
+              <td colSpan={7} className="px-5 py-4 text-center text-slate-400 text-sm">
+                No hay productos que coincidan con tu búsqueda
+              </td>
+            </tr>
+          ) : (
+            filteredProducts.map((item) => {
             const status = getStatusStyle(item.stock, item.min_stock || 5)
             const category = item.categories?.name || item.category || 'General'
+            const daysToExpire = getDaysToExpiration(item.expiration_date)
+            const expirationStatus = getExpirationStatus(daysToExpire)
+            
             return (
-              <tr key={item.id} className="hover:bg-gray-50/40 transition-colors group">
+              <tr key={item.id} className="hover:bg-slate-50/60 transition-colors group">
                 {/* Product Name */}
-                <td className="px-7 py-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 bg-blue-50 rounded-xl flex items-center justify-center text-base shrink-0">
+                <td className="px-5 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 bg-blue-100 rounded-lg flex items-center justify-center text-sm shrink-0 border border-blue-200">
                       {getCategoryIcon(category)}
                     </div>
                     <div>
-                      <p className="font-bold text-slate-700 text-sm leading-tight">{item.name}</p>
-                      <p className="text-[10px] text-gray-400 font-medium mt-0.5">
-                        Batch #{String(item.id).slice(0, 5)}
+                      <p className="font-bold text-slate-700 text-xs">{item.name}</p>
+                      <p className="text-[10px] text-slate-400 font-medium">
+                        {item.sku}
                       </p>
                     </div>
                   </div>
                 </td>
 
                 {/* Category */}
-                <td className="px-6 py-4">
-                  <span className="bg-gray-100 text-gray-500 text-[11px] font-semibold px-3 py-1 rounded-lg">
+                <td className="px-5 py-2.5 text-center">
+                  <span className="inline-block bg-slate-100 text-slate-600 text-[10px] font-semibold px-2 py-1 rounded border border-slate-200">
                     {category}
                   </span>
                 </td>
 
                 {/* Stock */}
-                <td className="px-6 py-4">
-                  <span className={`font-bold text-sm ${item.stock <= (item.min_stock || 5) ? 'text-orange-500' : 'text-slate-700'}`}>
-                    {String(item.stock).padStart(2, '0')} Units
+                <td className="px-5 py-2.5 text-right">
+                  <span className={`font-bold text-xs ${item.stock <= (item.min_stock || 5) ? 'text-orange-600' : 'text-emerald-600'}`}>
+                    {item.stock}
                   </span>
                 </td>
 
                 {/* Price */}
-                <td className="px-6 py-4 font-bold text-sm text-slate-700">
-                  ${Number(item.price || item.cost || 0).toFixed(2)}
+                <td className="px-5 py-2.5 font-bold text-xs text-slate-700 text-right">
+                  {formatCOP(Number(item.price || item.cost || 0))}
+                </td>
+
+                {/* Expiration */}
+                <td className="px-5 py-2.5 text-center">
+                  {item.expiration_date ? (
+                    <div className="flex items-center justify-center gap-1">
+                      {expirationStatus.status !== 'good' && expirationStatus.status !== 'none' && (
+                        <AlertCircle size={12} className={EXPIRATION_COLOR[expirationStatus.status] ?? 'text-slate-400'} />
+                      )}
+                      <div>
+                        <p className="text-[9px] font-semibold text-slate-700">
+                          {formatDate(item.expiration_date)}
+                        </p>
+                        {daysToExpire !== null && (
+                          <p className={`text-[8px] font-bold ${EXPIRATION_COLOR[expirationStatus.status] ?? 'text-slate-400'}`}>
+                            {daysToExpire < 0 ? `Vencido hace ${Math.abs(daysToExpire)}d` : `${daysToExpire}d`}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="text-[9px] text-slate-400">N/A</span>
+                  )}
                 </td>
 
                 {/* Status */}
-                <td className="px-6 py-4">
-                  <span className={`text-[10px] px-3 py-1.5 rounded-full font-black uppercase tracking-wide ${status.class}`}>
-                    • {status.label}
+                <td className="px-5 py-2.5 text-center">
+                  <span className={`text-[9px] px-2 py-1 rounded-full font-black uppercase inline-block ${status.class}`}>
+                    {status.label}
                   </span>
                 </td>
 
                 {/* Actions */}
-                <td className="px-6 py-4">
-                  <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {/* 2. MODIFICACIÓN: Conectamos el evento onClick al botón de editar */}
-                    <button 
-                      onClick={() => onEdit(item)} 
-                      className="p-1.5 text-blue-400 hover:bg-blue-50 rounded-lg transition"
-                    >
-                      <Edit2 size={14} />
-                    </button>
-                    
-                    <button className="p-1.5 text-red-400 hover:bg-red-50 rounded-lg transition">
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                <td className="px-5 py-2.5 text-center">
+                  {processingId === item.id ? (
+                    <div className="flex items-center justify-center">
+                      <Loader2 size={14} className="animate-spin text-slate-400" />
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button
+                        onClick={() => onEdit(item)}
+                        disabled={processingId !== null}
+                        className="p-1 text-blue-500 hover:bg-blue-100 rounded transition duration-200 disabled:opacity-40"
+                        title="Editar producto"
+                      >
+                        <Edit2 size={14} />
+                      </button>
+                      <button
+                        onClick={() => onDelete(item.id)}
+                        disabled={processingId !== null}
+                        className="p-1 text-red-500 hover:bg-red-100 rounded transition duration-200 disabled:opacity-40"
+                        title="Eliminar producto"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  )}
                 </td>
               </tr>
             )
-          })}
+          })
+          )}
         </tbody>
       </table>
 
-      {/* Pagination */}
-      <div className="px-7 py-5 flex justify-between items-center border-t border-gray-50">
-        <p className="text-xs text-gray-400 font-medium">
-          Showing 1 to {Math.min(products.length, 10)} of {products.length.toLocaleString()} results
+      {/* Footer */}
+      <div className="px-5 py-2.5 border-t border-slate-100 bg-slate-50">
+        <p className="text-[10px] text-slate-500 font-medium">
+          {filteredProducts.length} de {products.length} productos
         </p>
-        <div className="flex items-center gap-1">
-          {[1, 2, 3].map(page => (
-            <button
-              key={page}
-              className={`w-8 h-8 rounded-lg text-xs font-bold transition ${
-                page === 1 ? 'bg-[#000080] text-white' : 'text-gray-400 hover:bg-gray-100'
-              }`}
-            >
-              {page}
-            </button>
-          ))}
-          <span className="text-gray-300 text-xs px-1">...</span>
-          <button className="w-8 h-8 rounded-lg text-xs font-bold text-gray-400 hover:bg-gray-100 transition">
-            124
-          </button>
-          <button className="w-8 h-8 rounded-lg text-xs font-bold text-gray-400 hover:bg-gray-100 transition">›</button>
-        </div>
       </div>
     </div>
   )

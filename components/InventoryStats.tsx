@@ -15,6 +15,7 @@ export default function InventoryStats() {
     recentlyAdded: 0,
   })
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
 
   useEffect(() => {
     async function calculateStats() {
@@ -36,8 +37,8 @@ export default function InventoryStats() {
 
           setStats({ totalProducts, lowStock, recentlyAdded })
         }
-      } catch (error) {
-        console.error('Error calculando estadísticas:', error)
+      } catch {
+        setError(true)
       } finally {
         setLoading(false)
       }
@@ -47,60 +48,76 @@ export default function InventoryStats() {
   }, [])
 
   if (loading) return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-      {[1,2,3].map(i => (
-        <div key={i} className="bg-white rounded-3xl p-8 shadow-sm border border-gray-100 animate-pulse h-36" />
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      {[1, 2, 3].map(i => (
+        <div key={i} className="bg-white rounded-lg p-5 shadow-sm border border-slate-200 animate-pulse h-28" />
+      ))}
+    </div>
+  )
+
+  if (error) return (
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      {[1, 2, 3].map(i => (
+        <div key={i} className="bg-red-50 rounded-lg p-5 shadow-sm border border-red-200 h-28 flex items-center justify-center">
+          <p className="text-xs text-red-500 font-semibold">Error al cargar</p>
+        </div>
       ))}
     </div>
   )
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
 
       {/* Total Products */}
-      <div className="bg-white rounded-3xl p-8 shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition-shadow">
-        <div>
-          <p className="text-gray-400 text-[10px] font-bold uppercase tracking-[0.15em] mb-2">Total de Productos</p>
-          <div className="flex items-baseline gap-2">
-            <h3 className="text-4xl font-black text-slate-800">{stats.totalProducts.toLocaleString()}</h3>
-            <span className="text-emerald-500 text-xs font-bold">↑ +2.4%</span>
+      <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-lg p-5 shadow-sm border border-blue-200 hover:shadow-md transition-shadow">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-slate-600 text-xs font-bold uppercase tracking-wider mb-1">Total de Productos</p>
+            <div className="flex items-baseline gap-2">
+              <h3 className="text-2xl font-black text-slate-800">{stats.totalProducts}</h3>
+              <span className="text-emerald-600 text-xs font-bold">+2.4%</span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">Mes anterior</p>
           </div>
-          <p className="text-[10px] text-gray-400 mt-2 font-medium">Comparado con el mes anterior</p>
-        </div>
-        <div className="w-14 h-14 bg-blue-50 rounded-full flex items-center justify-center text-xl shrink-0 border border-blue-100">
-          📦
+          <div className="w-10 h-10 bg-white rounded-lg flex items-center justify-center text-base shadow-sm border border-blue-200">
+            📦
+          </div>
         </div>
       </div>
 
       {/* Low Stock Alerts */}
-      <div className="bg-white rounded-3xl p-8 shadow-sm border border-gray-100 border-l-4 border-l-orange-400 flex items-center justify-between hover:shadow-md transition-shadow">
-        <div>
-          <p className="text-gray-400 text-[10px] font-bold uppercase tracking-[0.15em] mb-2">Alertas de Stock Bajo</p>
-          <div className="flex items-baseline gap-2">
-            <h3 className="text-4xl font-black text-orange-500">{stats.lowStock}</h3>
-            <span className="bg-orange-100 text-orange-600 px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wide">Urgente</span>
+      <div className="bg-gradient-to-br from-orange-50 to-orange-100 rounded-lg p-5 shadow-sm border-l-4 border-l-orange-400 border border-orange-200 hover:shadow-md transition-shadow">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-slate-600 text-xs font-bold uppercase tracking-wider mb-1">Stock Bajo</p>
+            <div className="flex items-baseline gap-2">
+              <h3 className="text-2xl font-black text-orange-600">{stats.lowStock}</h3>
+              <span className="bg-orange-200 text-orange-700 px-2 py-0.5 rounded text-[8px] font-black uppercase">Urgente</span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">Bajo nivel</p>
           </div>
-          <p className="text-[10px] text-gray-400 mt-2 font-medium">Articulos por debajo del umbral del 15%</p>
-        </div>
-        <div className="w-14 h-14 bg-orange-50 rounded-full flex items-center justify-center text-xl shrink-0 border border-orange-100">
-          ⚠️
+          <div className="w-10 h-10 bg-white rounded-lg flex items-center justify-center text-base shadow-sm border border-orange-200">
+            ⚠️
+          </div>
         </div>
       </div>
 
       {/* Recently Added */}
-      <div className="bg-white rounded-3xl p-8 shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition-shadow">
-        <div>
-          <p className="text-gray-400 text-[10px] font-bold uppercase tracking-[0.15em] mb-2">Recientemente Agregados</p>
-          <div className="flex items-baseline gap-2">
-            <h3 className="text-4xl font-black text-slate-800">
-              {String(stats.recentlyAdded).padStart(2, '0')}
-            </h3>
-            <span className="text-gray-400 text-xs font-medium">Últimas 24 horas</span>
+      <div className="bg-gradient-to-br from-emerald-50 to-emerald-100 rounded-lg p-5 shadow-sm border border-emerald-200 hover:shadow-md transition-shadow">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-slate-600 text-xs font-bold uppercase tracking-wider mb-1">Recientemente</p>
+            <div className="flex items-baseline gap-2">
+              <h3 className="text-2xl font-black text-slate-800">
+                {String(stats.recentlyAdded).padStart(2, '0')}
+              </h3>
+              <span className="text-slate-500 text-xs font-medium">24h</span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">Nuevos artículos</p>
           </div>
-          <p className="text-[10px] text-gray-400 mt-2 font-medium">Nuevos artículos agregados</p>
-        </div>
-        <div className="w-14 h-14 bg-purple-50 rounded-full flex items-center justify-center text-xl shrink-0 border border-purple-100">
-          🛒
+          <div className="w-10 h-10 bg-white rounded-lg flex items-center justify-center text-base shadow-sm border border-emerald-200">
+            ✨
+          </div>
         </div>
       </div>
 
